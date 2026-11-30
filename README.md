@@ -47,20 +47,40 @@ AI 已经渗透到各行各业，这不是预测，是正在发生的事。在�
 
 ## 三个门槛
 
-- [ ] **11/29** — GitHub 上有 1 个能跑的 AI 网关，陌生人 10 分钟能跑起来
+- [x] **11/29** — GitHub 上有 1 个能跑的 AI 网关，陌生人 10 分钟能跑起来 → [LlmGateway](projects/LlmGateway/README.md)
 - [ ] **12/27** — RAG 能跑出评测分数，一条命令出结果
 - [ ] **01/31** — 3 个项目全部开源且有 README + 演示
 
 ## 进度
 
 <!-- 每周日更新这一行 -->
-`W0 破冰中` · 已完成 0 / 101 项
+`W4 / 14 周完成` · 项目① AI 网关已开源 · 门槛 A 达标
+
+## 项目
+
+| 项目 | 状态 | 一句话 |
+|---|---|---|
+| [**LlmGateway**](projects/LlmGateway/README.md) | ✅ 可用 | 把 OpenAI / DeepSeek / Ollama 统一成一个接口，带重试、熔断、计费、链路追踪 |
+| 私有知识库 | 计划中 · W5–W10 | 文档解析 → 切分 → 向量检索 → 重排 → 评测 |
+| 办公 Agent | 计划中 · W11–W13 | ReAct / Agent Framework / MCP |
+
+**最快试一下第一个项目**（需要 [.NET 10 SDK](https://dotnet.microsoft.com/download)）：
+
+```bash
+git clone https://github.com/wponroad/ai-journey.git
+cd ai-journey/projects/LlmGateway
+dotnet run
+```
+
+然后打开 <http://localhost:5083> —— 会自动跳到 Swagger 文档页，可以直接发请求。
+详细说明（配置换模型、流式、错误码）见 [LlmGateway/README.md](projects/LlmGateway/README.md)。
 
 ## 目录
 
 ```
 /notes        每周技术笔记
-/projects     四个项目（各自独立仓库后会移出）
+/articles     技术文章
+/projects     三个项目
 ```
 
 ---

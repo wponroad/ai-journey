@@ -70,7 +70,12 @@ dotnet publish -c Release -r win-x64 --self-contained true
 > 为什么是 `"1"` 而不是整个 provider：JSON 配置里数组是**整体替换**，
 > 只写一个元素会把 `local` 冲掉；用索引键才能只覆盖 `ApiKey` 这一个字段。
 >
-> 只想跑本地的话什么都不用配，但需要先 `ollama pull qwen3:8b`（约 5GB）。
+> 只想跑本地的话什么都不用配，但需要：
+> 1. 装 [Ollama](https://ollama.com/download)（Windows 装完会自动起服务）
+> 2. `ollama pull qwen3:8b`（约 5GB，第一次要几分钟）
+> 3. 确认它在跑：`ollama list` 能看到 `qwen3:8b`
+>
+> 少任何一步，`/v1/chat` 都会返回 `502 upstream_error`（连接被拒绝）。
 
 ### 非流式
 
