@@ -1,49 +1,121 @@
 ﻿using System.Diagnostics;
 using System.Text;
+using Microsoft.Extensions.Configuration;
 using RagKb.Embedding;
 using RagKb.Ingestion;
+using RagKb.Rag;
+using RagKb.Storage;
 
 Console.OutputEncoding = Encoding.UTF8;
 
-var path = @"D:\pgvector-build\pgvector-master\README.md";
-var text = File.ReadAllText(path);
+// ── 配置 ──
+// 优先级（后面的覆盖前面的）：
+//   appsettings.json（模板，进仓库）
+//   → appsettings.{环境}.json（本机密码，被 gitignore）
+//   → 环境变量 RAGKB_ 前缀（CI / 临时覆盖用）
+var env = Environment.GetEnvironmentVariable("DOTNET_ENVIRONMENT") ?? "Development";
 
-var splitter = new TextSplitter(maxSize: 500, maxOverlapSize: 200);
+var config = new ConfigurationBuilder()
+    .SetBasePath(AppContext.BaseDirectory)
+    .AddJsonFile("appsettings.json", optional: false)
+    .AddJsonFile($"appsettings.{env}.json", optional: true)
+    .Build();
+
+var connStr = config.GetConnectionString("RagKb");
+if (string.IsNullOrWhiteSpace(connStr) || connStr.Contains("CHANGE_ME"))
+{
+    Console.Error.WriteLine(
+        "连接串没配好。编辑 appsettings.Development.json，把 Password=CHANGE_ME 换成真实密码。");
+    return;
+}
+
+var docPath = config["Document:Path"] ?? "";
+if (!File.Exists(docPath))
+{
+    Console.Error.WriteLine($"文档不存在：{docPath}（检查 appsettings.json 的 Document:Path）");
+    return;
+}
+
+var docId = config["Document:DocId"] ?? "doc";
+int maxSize = int.TryParse(config["Ingestion:MaxSize"], out var ms) ? ms : 500;
+int maxOverlap = int.TryParse(config["Ingestion:MaxOverlapSize"], out var mo) ? mo : 200;
+var embedBase = config["Embedding:BaseUrl"] ?? "http://127.0.0.1:11434/v1";
+var embedModel = config["Embedding:Model"] ?? "bge-m3";
+var chatBase = config["Chat:BaseUrl"] ?? "http://127.0.0.1:11434";
+var chatModel = config["Chat:Model"] ?? "qwen3:8b";
+var question = config["Query:Question"] ?? "How do I create an HNSW index?";
+
+Console.WriteLine($"环境 : {env}");
+Console.WriteLine($"切分 : {maxSize} 字符 / 重叠 {maxOverlap}");
+Console.WriteLine($"模型 : {embedModel}（嵌入）+ {chatModel}（生成）\n");
+
+// ── 1. 切分 ──
+var text = File.ReadAllText(docPath);
+var splitter = new TextSplitter(maxSize, maxOverlap);
 var chunks = splitter.Split(text);
+Console.WriteLine($"1. 切分   : {text.Length} 字符 → {chunks.Count} 段");
 
-Console.WriteLine($"原文 {text.Length} 字符，切成 {chunks.Count} 段\n");
+// ── 2. 嵌入 ──
+using var embedder = new EmbeddingClient(embedBase, embedModel);
 
-using var embedder = new EmbeddingClient("http://127.0.0.1:11434/v1", "bge-m3");
-
-// 预热：第一次调用要加载模型（4 秒），不该算进基准
-Console.Write("预热模型... ");
+Console.Write("   预热模型... ");
 await embedder.EmbedAsync("预热");
-Console.WriteLine("完成\n");
+Console.WriteLine("完成");
 
 const int BatchSize = 32;
 var vectors = new List<float[]>();
-long totalTokens = 0;
-int batches = 0;
-
-var sw = Stopwatch.StartNew();
+var embedSw = Stopwatch.StartNew();
 
 for (int i = 0; i < chunks.Count; i += BatchSize)
 {
     var batch = chunks.Skip(i).Take(BatchSize).Select(c => c.Content).ToArray();
-    var vecs = await embedder.EmbedBatchAsync(batch);
-
-    vectors.AddRange(vecs);
-    totalTokens += embedder.LastPromptTokens;
-    batches++;
-
-    Console.WriteLine($"  第 {batches} 批：{batch.Length,2} 条 → {vecs.Length,2} 个向量"
-                      + $"（累计 {sw.ElapsedMilliseconds} ms）");
+    vectors.AddRange(await embedder.EmbedBatchAsync(batch));
 }
 
-sw.Stop();
+embedSw.Stop();
+Console.WriteLine($"2. 嵌入   : {vectors.Count} 个向量（{vectors[0].Length} 维）| {embedSw.ElapsedMilliseconds} ms");
 
-Console.WriteLine();
-Console.WriteLine($"共 {vectors.Count} 个向量 | {sw.ElapsedMilliseconds} ms | {batches} 批");
-Console.WriteLine($"平均 {sw.ElapsedMilliseconds / batches} ms/批 | "
-                  + $"{sw.Elapsed.TotalMilliseconds / vectors.Count:F1} ms/条");
-Console.WriteLine($"总 token: {totalTokens} | 向量维度: {vectors[0].Length}");
+// ── 3. 存库 ──
+await using var store = new PgVectorStore(connStr);
+await store.EnsureSchemaAsync();
+
+var writeSw = Stopwatch.StartNew();
+var affected = await store.UpsertAsync(docId, chunks, vectors);
+writeSw.Stop();
+
+Console.WriteLine($"3. 写入   : {affected} 行 | {writeSw.ElapsedMilliseconds} ms | 表内共 {await store.CountAsync()} 行");
+
+// ── 4. 检索 ──
+Console.WriteLine($"\n4. 检索   : 「{question}」\n");
+
+var querySw = Stopwatch.StartNew();
+var queryVector = await embedder.EmbedAsync(question);
+var hits = await store.SearchAsync(queryVector, topK: 3);
+querySw.Stop();
+
+foreach (var hit in hits)
+{
+    // 显式写 string：加了 using Microsoft.Extensions.Configuration 之后，
+    // var 推出来的类型会让 .Replace 匹配到 MemoryExtensions 的 Span 重载（返回 void）
+    string preview = hit.Content;
+    if (preview.Length > 90) preview = preview[..90];
+    preview = preview.Replace("\n", " ");
+
+    Console.WriteLine($"   [段 {hit.ChunkIndex,3}] 距离 {hit.Distance:F4}  {preview}");
+}
+
+Console.WriteLine($"   检索耗时 {querySw.ElapsedMilliseconds} ms（含一次 embedding）");
+
+// ── 5. 生成 ──
+using var chat = new OllamaChatClient(chatBase, chatModel);
+var userPrompt = PromptBuilder.BuildUserPrompt(question, hits);
+
+Console.WriteLine("\n5. 生成回答...");
+var genSw = Stopwatch.StartNew();
+var answer = await chat.ChatAsync(PromptBuilder.SystemPrompt, userPrompt);
+genSw.Stop();
+
+Console.WriteLine($"   （{genSw.ElapsedMilliseconds} ms）\n");
+Console.WriteLine(new string('─', 60));
+Console.WriteLine(answer);
+Console.WriteLine(new string('─', 60));

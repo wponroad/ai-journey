@@ -1,0 +1,140 @@
+﻿using Npgsql;
+using Pgvector;
+using RagKb.Ingestion;
+
+namespace RagKb.Storage;
+
+/// <summary>一条检索结果。Distance 是余弦距离，越小越像。</summary>
+public record SearchHit(int ChunkIndex, string Content, double Distance);
+
+/// <summary>
+/// pgvector 存储层。
+///
+/// 三件事：建表、写入、按相似度检索。
+/// 表结构在 EnsureSchemaAsync 里用 IF NOT EXISTS 建 —— 程序自己保证表存在，
+/// 不依赖手动跑 SQL，换台机器直接跑就行。
+/// </summary>
+public sealed class PgVectorStore : IAsyncDisposable
+{
+    private readonly NpgsqlDataSource _dataSource;
+
+    public PgVectorStore(string connectionString)
+    {
+        var builder = new NpgsqlDataSourceBuilder(connectionString);
+
+        // 不加这行，Vector 类型的参数会被 Npgsql 当成 unknown type 报错。
+        // 它做的事是注册 pgvector 的类型映射（vector ↔ float[]）。
+        builder.UseVector();
+
+        _dataSource = builder.Build();
+    }
+
+    public async Task EnsureSchemaAsync(CancellationToken ct = default)
+    {
+        await using var conn = await _dataSource.OpenConnectionAsync(ct);
+        await using var cmd = conn.CreateCommand();
+
+        // 维度写死 1024（bge-m3 的输出）。
+        // 换 embedding 模型 = 这张表要重建，这是 RAG 里最容易踩的"换模型"代价。
+        cmd.CommandText = """
+            CREATE TABLE IF NOT EXISTS chunks (
+                id          SERIAL PRIMARY KEY,
+                doc_id      TEXT NOT NULL,
+                chunk_index INT  NOT NULL,
+                content     TEXT NOT NULL,
+                embedding   vector(1024) NOT NULL,
+                created_at  TIMESTAMP DEFAULT now()
+            );
+
+            CREATE UNIQUE INDEX IF NOT EXISTS ux_chunks_doc_idx
+                ON chunks (doc_id, chunk_index);
+            """;
+
+        await cmd.ExecuteNonQueryAsync(ct);
+    }
+
+    /// <summary>
+    /// 写入或更新。用 (doc_id, chunk_index) 做冲突键，
+    /// 所以重复跑不会产生重复行 —— 文档改了重跑一次就更新了。
+    /// </summary>
+    public async Task<int> UpsertAsync(
+        string docId,
+        IReadOnlyList<Chunk> chunks,
+        IReadOnlyList<float[]> vectors,
+        CancellationToken ct = default)
+    {
+        if (chunks.Count != vectors.Count)
+            throw new ArgumentException(
+                $"chunk 数 {chunks.Count} 与向量数 {vectors.Count} 不一致，插入会错位");
+
+        await using var conn = await _dataSource.OpenConnectionAsync(ct);
+        await using var tx = await conn.BeginTransactionAsync(ct);
+
+        int affected = 0;
+        for (int i = 0; i < chunks.Count; i++)
+        {
+            await using var cmd = conn.CreateCommand();
+            cmd.Transaction = tx;
+            cmd.CommandText = """
+                INSERT INTO chunks (doc_id, chunk_index, content, embedding)
+                VALUES ($1, $2, $3, $4)
+                ON CONFLICT (doc_id, chunk_index)
+                DO UPDATE SET content   = EXCLUDED.content,
+                              embedding = EXCLUDED.embedding
+                """;
+
+            cmd.Parameters.AddWithValue(docId);
+            cmd.Parameters.AddWithValue(chunks[i].Index);
+            cmd.Parameters.AddWithValue(chunks[i].Content);
+            cmd.Parameters.AddWithValue(new Vector(vectors[i]));
+
+            affected += await cmd.ExecuteNonQueryAsync(ct);
+        }
+
+        await tx.CommitAsync(ct);
+        return affected;
+    }
+
+    public async Task<IReadOnlyList<SearchHit>> SearchAsync(
+        float[] queryVector, int topK = 3, CancellationToken ct = default)
+    {
+        await using var conn = await _dataSource.OpenConnectionAsync(ct);
+        await using var cmd = conn.CreateCommand();
+
+        // <=> 是余弦距离：0 = 完全相同，1 = 正交。
+        // ORDER BY 必须升序 —— 加 DESC 会把最不相关的排到最前面。
+        cmd.CommandText = """
+            SELECT chunk_index, content, embedding <=> $1 AS distance
+            FROM chunks
+            ORDER BY embedding <=> $1
+            LIMIT $2
+            """;
+
+        cmd.Parameters.AddWithValue(new Vector(queryVector));
+        cmd.Parameters.AddWithValue(topK);
+
+        var hits = new List<SearchHit>();
+        await using var reader = await cmd.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+        {
+            hits.Add(new SearchHit(
+                reader.GetInt32(0),
+                reader.GetString(1),
+                reader.GetDouble(2)));
+        }
+
+        return hits;
+    }
+
+    public async Task<int> CountAsync(CancellationToken ct = default)
+    {
+        await using var conn = await _dataSource.OpenConnectionAsync(ct);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT count(*) FROM chunks";
+
+        var result = await cmd.ExecuteScalarAsync(ct);
+        return Convert.ToInt32(result);
+    }
+
+    public ValueTask DisposeAsync() => _dataSource.DisposeAsync();
+}
