@@ -2,6 +2,7 @@
 using System.Text;
 using Microsoft.Extensions.Configuration;
 using RagKb.Embedding;
+using RagKb.Eval;
 using RagKb.Ingestion;
 using RagKb.Rag;
 using RagKb.Storage;
@@ -12,7 +13,6 @@ Console.OutputEncoding = Encoding.UTF8;
 // 优先级（后面的覆盖前面的）：
 //   appsettings.json（模板，进仓库）
 //   → appsettings.{环境}.json（本机密码，被 gitignore）
-//   → 环境变量 RAGKB_ 前缀（CI / 临时覆盖用）
 var env = Environment.GetEnvironmentVariable("DOTNET_ENVIRONMENT") ?? "Development";
 
 var config = new ConfigurationBuilder()
@@ -30,12 +30,6 @@ if (string.IsNullOrWhiteSpace(connStr) || connStr.Contains("CHANGE_ME"))
 }
 
 var docPath = config["Document:Path"] ?? "";
-if (!File.Exists(docPath))
-{
-    Console.Error.WriteLine($"文档不存在：{docPath}（检查 appsettings.json 的 Document:Path）");
-    return;
-}
-
 var docId = config["Document:DocId"] ?? "doc";
 int maxSize = int.TryParse(config["Ingestion:MaxSize"], out var ms) ? ms : 500;
 int maxOverlap = int.TryParse(config["Ingestion:MaxOverlapSize"], out var mo) ? mo : 200;
@@ -44,6 +38,36 @@ var embedModel = config["Embedding:Model"] ?? "bge-m3";
 var chatBase = config["Chat:BaseUrl"] ?? "http://127.0.0.1:11434";
 var chatModel = config["Chat:Model"] ?? "qwen3:8b";
 var question = config["Query:Question"] ?? "How do I create an HNSW index?";
+
+// ── 公共依赖（两种模式都要用）──
+using var embedder = new EmbeddingClient(embedBase, embedModel);
+await using var store = new PgVectorStore(connStr);
+await store.EnsureSchemaAsync();
+
+// ── eval 模式：只评测，不重新入库 ──
+var isEval = true;
+
+if (isEval)
+{
+    var count = await store.CountAsync();
+    if (count == 0)
+    {
+        Console.Error.WriteLine("表里没有数据。先跑一次 dotnet run（不带参数）把向量入库。");
+        return;
+    }
+
+    Console.WriteLine($"环境 : {env} | 表内 {count} 行\n");
+    await new EvalRunner(store, embedder)
+        .RunAsync(Path.Combine(AppContext.BaseDirectory, "eval", "questions.json"));
+    return;
+}
+
+// ── 正常流程 ──
+if (!File.Exists(docPath))
+{
+    Console.Error.WriteLine($"文档不存在：{docPath}（检查 appsettings.json 的 Document:Path）");
+    return;
+}
 
 Console.WriteLine($"环境 : {env}");
 Console.WriteLine($"切分 : {maxSize} 字符 / 重叠 {maxOverlap}");
@@ -56,8 +80,6 @@ var chunks = splitter.Split(text);
 Console.WriteLine($"1. 切分   : {text.Length} 字符 → {chunks.Count} 段");
 
 // ── 2. 嵌入 ──
-using var embedder = new EmbeddingClient(embedBase, embedModel);
-
 Console.Write("   预热模型... ");
 await embedder.EmbedAsync("预热");
 Console.WriteLine("完成");
@@ -76,7 +98,6 @@ embedSw.Stop();
 Console.WriteLine($"2. 嵌入   : {vectors.Count} 个向量（{vectors[0].Length} 维）| {embedSw.ElapsedMilliseconds} ms");
 
 // ── 3. 存库 ──
-await using var store = new PgVectorStore(connStr);
 await store.EnsureSchemaAsync();
 
 var writeSw = Stopwatch.StartNew();
@@ -85,7 +106,7 @@ writeSw.Stop();
 
 Console.WriteLine($"3. 写入   : {affected} 行 | {writeSw.ElapsedMilliseconds} ms | 表内共 {await store.CountAsync()} 行");
 
-// ── 4. 检索 ──
+// 4. 检索
 Console.WriteLine($"\n4. 检索   : 「{question}」\n");
 
 var querySw = Stopwatch.StartNew();

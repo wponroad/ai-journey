@@ -1,0 +1,235 @@
+﻿{
+  "_说明": "评测集。expectedChunks 是「答案在哪几段」，必须人工核对后填写，绝对不能用检索结果反推——那样等于让系统自己给自己打分。",
+  "_核对方法": "先跑一次检索看返回段号，再打开那段确认里面真的有答案，填进 expectedChunks 并把 verified 改成 true。猜错不要紧，猜了不核对才是问题。",
+  "_指标": "recall@3 = top-3 里有任何一段命中即算对；MRR = 1/命中排名，衡量排序质量。",
+  "items": [
+    {
+      "id": 1,
+      "question": "What column type should I use for storing vectors?",
+      "answerKeywords": [
+        "vector"
+      ],
+      "expectedChunks": [
+        8
+      ],
+      "verified": true
+    },
+    {
+      "id": 2,
+      "question": "How do I compute cosine distance in a query?",
+      "answerKeywords": [
+        "<=>",
+        "cosine"
+      ],
+      "expectedChunks": [
+        12
+      ],
+      "verified": true
+    },
+    {
+      "id": 3,
+      "question": "How do I create an HNSW index?",
+      "answerKeywords": [
+        "CREATE INDEX",
+        "hnsw"
+      ],
+      "expectedChunks": [
+        15
+      ],
+      "verified": true
+    },
+    {
+      "id": 4,
+      "question": "What is the default value of the m parameter for HNSW?",
+      "answerKeywords": [
+        "16 by default"
+      ],
+      "expectedChunks": [
+        18
+      ],
+      "verified": true
+    },
+    {
+      "id": 5,
+      "question": "How can I speed up HNSW queries at the cost of recall?",
+      "answerKeywords": [
+        "ef_search"
+      ],
+      "expectedChunks": [
+        19
+      ],
+      "verified": true
+    },
+    {
+      "id": 6,
+      "question": "How can I speed up index building?",
+      "answerKeywords": [
+        "maintenance_work_mem"
+      ],
+      "expectedChunks": [
+        19
+      ],
+      "verified": true
+    },
+    {
+      "id": 7,
+      "question": "How can I monitor the progress of index creation?",
+      "answerKeywords": [
+        "pg_stat_progress_create_index"
+      ],
+      "expectedChunks": [
+        22
+      ],
+      "verified": true
+    },
+    {
+      "id": 8,
+      "question": "What is the difference between HNSW and IVFFlat?",
+      "answerKeywords": [
+        "HNSW",
+        "IVFFlat"
+      ],
+      "expectedChunks": [
+        14,
+        23
+      ],
+      "verified": true
+    },
+    {
+      "id": 9,
+      "question": "How do I filter results by metadata during a vector search?",
+      "answerKeywords": [
+        "WHERE",
+        "filtering"
+      ],
+      "expectedChunks": [
+        30
+      ],
+      "verified": true
+    },
+    {
+      "id": 10,
+      "question": "How do I keep vectors for different users separate?",
+      "answerKeywords": [
+        "partition"
+      ],
+      "expectedChunks": [
+        34
+      ],
+      "verified": true
+    },
+    {
+      "id": 11,
+      "question": "Why isn't my query using an index?",
+      "answerKeywords": [
+        "ORDER BY",
+        "LIMIT"
+      ],
+      "expectedChunks": [
+        74
+      ],
+      "verified": true
+    },
+    {
+      "id": 12,
+      "question": "What does the different vector dimensions error mean?",
+      "answerKeywords": [
+        "different dimensions"
+      ],
+      "expectedChunks": [
+        68
+      ],
+      "verified": true
+    },
+    {
+      "id": 13,
+      "question": "How do I use half-precision vectors to save space?",
+      "answerKeywords": [
+        "halfvec"
+      ],
+      "expectedChunks": [
+        42
+      ],
+      "verified": true
+    },
+    {
+      "id": 14,
+      "question": "Can I combine vector search with full-text search?",
+      "answerKeywords": [
+        "plainto_tsquery"
+      ],
+      "expectedChunks": [
+        47
+      ],
+      "verified": true
+    },
+    {
+      "id": 15,
+      "question": "How do I install pgvector on Windows?",
+      "answerKeywords": [
+        "nmake"
+      ],
+      "expectedChunks": [
+        5
+      ],
+      "verified": true
+    },
+    {
+      "id": 16,
+      "question": "What is the maximum number of dimensions for a vector column?",
+      "answerKeywords": [
+        "2,000"
+      ],
+      "expectedChunks": [
+        17
+      ],
+      "verified": true
+    },
+    {
+      "id": 17,
+      "question": "How do I use binary vectors?",
+      "answerKeywords": [
+        "bit("
+      ],
+      "expectedChunks": [
+        43
+      ],
+      "verified": true
+    },
+    {
+      "id": 18,
+      "question": "How do I use sparse vectors?",
+      "answerKeywords": [
+        "sparsevec"
+      ],
+      "expectedChunks": [
+        45
+      ],
+      "verified": true
+    },
+    {
+      "id": 19,
+      "question": "What parameters does an IVFFlat index have?",
+      "answerKeywords": [
+        "lists",
+        "probes"
+      ],
+      "expectedChunks": [
+        24,
+        26
+      ],
+      "verified": true
+    },
+    {
+      "id": 20,
+      "question": "Can I index only a part of a vector?",
+      "answerKeywords": [
+        "subvector"
+      ],
+      "expectedChunks": [
+        48
+      ],
+      "verified": true
+    }
+  ]
+}
