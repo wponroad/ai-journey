@@ -53,14 +53,14 @@ public sealed class EvalRunner
         Console.WriteLine($"评测集 : {questionsPath}");
         Console.WriteLine($"条目   : {file.Items.Count} 条\n");
 
-        int scored = 0, hit3 = 0;
+        int scored = 0, hit3 = 0, hit5 = 0;
         double mrrSum = 0;
         var unverified = new List<EvalItem>();
 
         foreach (var item in file.Items)
         {
             var vec = await _embedder.EmbedAsync(item.Question);
-            var hits = await _store.SearchAsync(vec, topK: 3);
+            var hits = await _store.SearchAsync(vec, topK: 5);
             var ids = hits.Select(h => h.ChunkIndex).ToList();
 
             // 没标注 → 打印 top-3 供核对，不计分
@@ -92,9 +92,13 @@ public sealed class EvalRunner
                 if (item.ExpectedChunks.Contains(ids[i])) { rank = i + 1; break; }
             }
 
+            // 同时累计 @3 和 @5：
+            //   @3 和 @5 差距大 → 答案招回来了但排不上来（排序问题，值得做 rerank）
+            //   @5 也很低       → 压根没招回来（查询措辞问题，要做查询改写）
             if (rank > 0)
             {
-                hit3++;
+                if (rank <= 3) hit3++;
+                if (rank <= 5) hit5++;
                 mrrSum += 1.0 / rank;
             }
 
@@ -103,6 +107,8 @@ public sealed class EvalRunner
                 1 => "✓ 第1名",
                 2 => "△ 第2名",
                 3 => "△ 第3名",
+                4 => "○ 第4名",
+                5 => "○ 第5名",
                 _ => "✗ 未命中",
             };
 
@@ -123,7 +129,14 @@ public sealed class EvalRunner
         if (scored > 0)
         {
             Console.WriteLine($"recall@3 : {hit3}/{scored} = {(double)hit3 / scored:P1}");
+            Console.WriteLine($"recall@5 : {hit5}/{scored} = {(double)hit5 / scored:P1}");
             Console.WriteLine($"MRR      : {mrrSum / scored:F3}");
+
+            var gap = hit5 - hit3;
+            if (gap >= 3)
+                Console.WriteLine($"\n→ @3 与 @5 差 {gap} 条：答案是招回来了但排不上来，下一步该做 rerank");
+            else if (hit5 < scored * 0.8)
+                Console.WriteLine($"\n→ @5 只有 {(double)hit5 / scored:P1}：有不少压根没招回来，下一步该做查询改写");
         }
         else
         {

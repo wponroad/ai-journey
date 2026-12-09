@@ -10,7 +10,7 @@
         "vector"
       ],
       "expectedChunks": [
-        8
+        10
       ],
       "verified": true
     },
@@ -22,7 +22,7 @@
         "cosine"
       ],
       "expectedChunks": [
-        12
+        15
       ],
       "verified": true
     },
@@ -34,7 +34,7 @@
         "hnsw"
       ],
       "expectedChunks": [
-        15
+        18
       ],
       "verified": true
     },
@@ -45,7 +45,7 @@
         "16 by default"
       ],
       "expectedChunks": [
-        18
+        21
       ],
       "verified": true
     },
@@ -56,7 +56,7 @@
         "ef_search"
       ],
       "expectedChunks": [
-        19
+        22
       ],
       "verified": true
     },
@@ -67,7 +67,7 @@
         "maintenance_work_mem"
       ],
       "expectedChunks": [
-        19
+        23
       ],
       "verified": true
     },
@@ -78,7 +78,7 @@
         "pg_stat_progress_create_index"
       ],
       "expectedChunks": [
-        22
+        26
       ],
       "verified": true
     },
@@ -90,8 +90,8 @@
         "IVFFlat"
       ],
       "expectedChunks": [
-        14,
-        23
+        18,
+        27
       ],
       "verified": true
     },
@@ -103,7 +103,7 @@
         "filtering"
       ],
       "expectedChunks": [
-        30
+        34
       ],
       "verified": true
     },
@@ -114,7 +114,7 @@
         "partition"
       ],
       "expectedChunks": [
-        34
+        39
       ],
       "verified": true
     },
@@ -126,7 +126,7 @@
         "LIMIT"
       ],
       "expectedChunks": [
-        74
+        89
       ],
       "verified": true
     },
@@ -137,7 +137,7 @@
         "different dimensions"
       ],
       "expectedChunks": [
-        68
+        81
       ],
       "verified": true
     },
@@ -148,7 +148,7 @@
         "halfvec"
       ],
       "expectedChunks": [
-        42
+        48
       ],
       "verified": true
     },
@@ -159,7 +159,7 @@
         "plainto_tsquery"
       ],
       "expectedChunks": [
-        47
+        54
       ],
       "verified": true
     },
@@ -170,7 +170,7 @@
         "nmake"
       ],
       "expectedChunks": [
-        5
+        6
       ],
       "verified": true
     },
@@ -181,7 +181,8 @@
         "2,000"
       ],
       "expectedChunks": [
-        17
+        20,
+        30
       ],
       "verified": true
     },
@@ -192,7 +193,7 @@
         "bit("
       ],
       "expectedChunks": [
-        43
+        50
       ],
       "verified": true
     },
@@ -203,7 +204,7 @@
         "sparsevec"
       ],
       "expectedChunks": [
-        45
+        53
       ],
       "verified": true
     },
@@ -215,8 +216,8 @@
         "probes"
       ],
       "expectedChunks": [
-        24,
-        26
+        28,
+        31
       ],
       "verified": true
     },
@@ -227,7 +228,7 @@
         "subvector"
       ],
       "expectedChunks": [
-        48
+        56
       ],
       "verified": true
     }

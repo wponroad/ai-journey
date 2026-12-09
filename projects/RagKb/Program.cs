@@ -44,8 +44,7 @@ using var embedder = new EmbeddingClient(embedBase, embedModel);
 await using var store = new PgVectorStore(connStr);
 await store.EnsureSchemaAsync();
 
-// ── eval 模式：只评测，不重新入库 ──
-var isEval = true;
+var isEval = args.Length > 0 && args[0].Equals("eval", StringComparison.OrdinalIgnoreCase);
 
 if (isEval)
 {
@@ -101,7 +100,7 @@ Console.WriteLine($"2. 嵌入   : {vectors.Count} 个向量（{vectors[0].Length
 await store.EnsureSchemaAsync();
 
 var writeSw = Stopwatch.StartNew();
-var affected = await store.UpsertAsync(docId, chunks, vectors);
+var affected = await store.ReplaceAsync(docId, chunks, vectors);
 writeSw.Stop();
 
 Console.WriteLine($"3. 写入   : {affected} 行 | {writeSw.ElapsedMilliseconds} ms | 表内共 {await store.CountAsync()} 行");

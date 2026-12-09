@@ -95,6 +95,57 @@ public sealed class PgVectorStore : IAsyncDisposable
         return affected;
     }
 
+    /// <summary>
+    /// 全量替换一篇文档的向量。
+    ///
+    /// 为什么不是单纯的 upsert：切分参数一改，段数和每段内容都变了，
+    /// upsert 只会覆盖 1..N，超出旧行数的部分会留着 —— 表里就成了新旧混杂。
+    /// 所以先删后插，一个事务里完成。
+    /// </summary>
+    public async Task<int> ReplaceAsync(
+        string docId,
+        IReadOnlyList<Chunk> chunks,
+        IReadOnlyList<float[]> vectors,
+        CancellationToken ct = default)
+    {
+        if (chunks.Count != vectors.Count)
+            throw new ArgumentException(
+                $"chunk 数 {chunks.Count} 与向量数 {vectors.Count} 不一致，插入会错位");
+
+        await using var conn = await _dataSource.OpenConnectionAsync(ct);
+        await using var tx = await conn.BeginTransactionAsync(ct);
+
+        // 先删这篇文档的所有旧向量
+        await using (var del = conn.CreateCommand())
+        {
+            del.Transaction = tx;
+            del.CommandText = "DELETE FROM chunks WHERE doc_id = $1";
+            del.Parameters.AddWithValue(docId);
+            await del.ExecuteNonQueryAsync(ct);
+        }
+
+        int inserted = 0;
+        for (int i = 0; i < chunks.Count; i++)
+        {
+            await using var cmd = conn.CreateCommand();
+            cmd.Transaction = tx;
+            cmd.CommandText = """
+                INSERT INTO chunks (doc_id, chunk_index, content, embedding)
+                VALUES ($1, $2, $3, $4)
+                """;
+
+            cmd.Parameters.AddWithValue(docId);
+            cmd.Parameters.AddWithValue(chunks[i].Index);
+            cmd.Parameters.AddWithValue(chunks[i].Content);
+            cmd.Parameters.AddWithValue(new Vector(vectors[i]));
+
+            inserted += await cmd.ExecuteNonQueryAsync(ct);
+        }
+
+        await tx.CommitAsync(ct);
+        return inserted;
+    }
+
     public async Task<IReadOnlyList<SearchHit>> SearchAsync(
         float[] queryVector, int topK = 3, CancellationToken ct = default)
     {

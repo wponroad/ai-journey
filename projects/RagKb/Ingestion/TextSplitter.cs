@@ -77,11 +77,15 @@ public sealed class TextSplitter
             return total + (piece.Length - pos);
         }
 
-        void Flush()
+        /// <param name="withOverlap">
+        /// 是否把上一段最后一块放回缓冲区形成重叠。
+        /// 章节边界必须传 false —— 跨章节重叠会把上一章的内容混进来，
+        /// 一段里就有两个主题，向量被拉向中间，语义反而变模糊。
+        /// </param>
+        void Flush(bool withOverlap)
         {
             if (buffer.Length == 0) return;
 
-            // 还原占位符，此时才算得出真实长度
             var content = Regex.Replace(
                 buffer.ToString(),
                 @"\u0001C(\d+)\u0001",
@@ -89,6 +93,9 @@ public sealed class TextSplitter
 
             chunks.Add(new Chunk(chunks.Count + 1, content));
             buffer.Clear();
+
+            if (withOverlap && lastPiece != null && RealLength(lastPiece) <= _maxOverlapSize)
+                buffer.Append(lastPiece);
         }
 
         void Append(string piece)
@@ -96,13 +103,7 @@ public sealed class TextSplitter
             var realLen = RealLength(piece);
 
             if (buffer.Length > 0 && RealLength(buffer.ToString()) + realLen + 2 > _maxSize)
-            {
-                Flush();
-
-                // 重叠：把上一段最后一块放回缓冲区，长度可控才放
-                if (lastPiece != null && RealLength(lastPiece) <= _maxOverlapSize)
-                    buffer.Append(lastPiece);
-            }
+                Flush(withOverlap: true);
 
             if (buffer.Length > 0) buffer.Append("\n\n");
             buffer.Append(piece);
@@ -144,10 +145,16 @@ public sealed class TextSplitter
         // ── 步骤 3：累积 ──
         foreach (var p in paragraphs)
         {
+            // 章节标题 = 天然边界。
+            // 断在这里，一段只讲一个主题，向量不会被两个主题拉向中间。
+            bool isHeading = p.TrimStart().StartsWith('#');
+            if (isHeading && buffer.Length > 0)
+                Flush(withOverlap: false);
+
             // 表格整块进 buffer，不按句子拆（会被 \n 切散）
             bool isTable = p.TrimStart().StartsWith('|');
 
-            if (p.Length <= _maxSize || isTable)
+            if (p.Length <= _maxSize || isTable || isHeading)
             {
                 Append(p);
             }
@@ -158,7 +165,7 @@ public sealed class TextSplitter
             }
         }
 
-        Flush();
+        Flush(withOverlap: false);
         return chunks;
     }
 }
