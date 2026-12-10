@@ -5,7 +5,7 @@ using RagKb.Ingestion;
 namespace RagKb.Storage;
 
 /// <summary>一条检索结果。Distance 是余弦距离，越小越像。</summary>
-public record SearchHit(int ChunkIndex, string Content, double Distance);
+public record SearchHit(int ChunkIndex, string Content, double Distance, string Section);
 
 /// <summary>
 /// pgvector 存储层。
@@ -42,9 +42,14 @@ public sealed class PgVectorStore : IAsyncDisposable
                 doc_id      TEXT NOT NULL,
                 chunk_index INT  NOT NULL,
                 content     TEXT NOT NULL,
+                section     TEXT NOT NULL DEFAULT '',
                 embedding   vector(1024) NOT NULL,
                 created_at  TIMESTAMP DEFAULT now()
             );
+
+            -- 旧表没有 section 列时补上。
+            -- CREATE TABLE IF NOT EXISTS 只是"表存在就跳过"，不会给已有表加字段。
+            ALTER TABLE chunks ADD COLUMN IF NOT EXISTS section TEXT NOT NULL DEFAULT '';
 
             CREATE UNIQUE INDEX IF NOT EXISTS ux_chunks_doc_idx
                 ON chunks (doc_id, chunk_index);
@@ -130,13 +135,14 @@ public sealed class PgVectorStore : IAsyncDisposable
             await using var cmd = conn.CreateCommand();
             cmd.Transaction = tx;
             cmd.CommandText = """
-                INSERT INTO chunks (doc_id, chunk_index, content, embedding)
-                VALUES ($1, $2, $3, $4)
+                INSERT INTO chunks (doc_id, chunk_index, content, section, embedding)
+                VALUES ($1, $2, $3, $4, $5)
                 """;
 
             cmd.Parameters.AddWithValue(docId);
             cmd.Parameters.AddWithValue(chunks[i].Index);
             cmd.Parameters.AddWithValue(chunks[i].Content);
+            cmd.Parameters.AddWithValue(chunks[i].Section);
             cmd.Parameters.AddWithValue(new Vector(vectors[i]));
 
             inserted += await cmd.ExecuteNonQueryAsync(ct);
@@ -146,8 +152,9 @@ public sealed class PgVectorStore : IAsyncDisposable
         return inserted;
     }
 
-    public async Task<IReadOnlyList<SearchHit>> SearchAsync(
-        float[] queryVector, int topK = 3, CancellationToken ct = default)
+    /// <summary>纯向量检索，不做任何后处理。</summary>
+    public async Task<IReadOnlyList<SearchHit>> SearchRawAsync(
+        float[] queryVector, int take, CancellationToken ct = default)
     {
         await using var conn = await _dataSource.OpenConnectionAsync(ct);
         await using var cmd = conn.CreateCommand();
@@ -155,14 +162,14 @@ public sealed class PgVectorStore : IAsyncDisposable
         // <=> 是余弦距离：0 = 完全相同，1 = 正交。
         // ORDER BY 必须升序 —— 加 DESC 会把最不相关的排到最前面。
         cmd.CommandText = """
-            SELECT chunk_index, content, embedding <=> $1 AS distance
+            SELECT chunk_index, content, embedding <=> $1 AS distance, section
             FROM chunks
             ORDER BY embedding <=> $1
             LIMIT $2
             """;
 
         cmd.Parameters.AddWithValue(new Vector(queryVector));
-        cmd.Parameters.AddWithValue(topK);
+        cmd.Parameters.AddWithValue(take);
 
         var hits = new List<SearchHit>();
         await using var reader = await cmd.ExecuteReaderAsync(ct);
@@ -171,10 +178,46 @@ public sealed class PgVectorStore : IAsyncDisposable
             hits.Add(new SearchHit(
                 reader.GetInt32(0),
                 reader.GetString(1),
-                reader.GetDouble(2)));
+                reader.GetDouble(2),
+                reader.GetString(3)));
         }
 
         return hits;
+    }
+
+    /// <summary>
+    /// 带章节惩罚的检索。
+    ///
+    /// 为什么在 C# 里做、不写进 SQL：
+    ///   1. 惩罚值要反复试（0.03 / 0.05 / 0.08），改配置比改 SQL 快
+    ///   2. 章节列表是动态的，拼进 SQL 容易出错
+    ///
+    /// 为什么多取候选：降权会改变顺序。只取 topK 条候选的话，
+    /// 原本排第 8 名的正确段根本没机会被重新排上来。
+    /// </summary>
+    public async Task<IReadOnlyList<SearchHit>> SearchAsync(
+        float[] queryVector,
+        int topK = 3,
+        IReadOnlyCollection<string>? penalizedSections = null,
+        double penalty = 0.0,
+        CancellationToken ct = default)
+    {
+        bool needRerank = penalizedSections is { Count: > 0 } && penalty > 0;
+
+        int take = needRerank ? Math.Max(topK * 3, 15) : topK;
+        var candidates = await SearchRawAsync(queryVector, take, ct);
+
+        if (!needRerank)
+            return candidates.Take(topK).ToList();
+
+        // 注意：返回的 Distance 仍是原始距离（不加惩罚），
+        // 惩罚只影响排序 —— 否则日志里的距离就没法用来判断语义相似度了
+        return candidates
+            .Select(h => (Hit: h, Score: h.Distance + (penalizedSections!.Contains(h.Section) ? penalty : 0)))
+            .OrderBy(x => x.Score)
+            .Take(topK)
+            .Select(x => x.Hit)
+            .ToList();
     }
 
     public async Task<int> CountAsync(CancellationToken ct = default)

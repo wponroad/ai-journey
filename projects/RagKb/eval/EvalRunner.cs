@@ -32,11 +32,19 @@ public sealed class EvalRunner
 {
     private readonly PgVectorStore _store;
     private readonly EmbeddingClient _embedder;
+    private readonly IReadOnlyCollection<string> _penalizedSections;
+    private readonly double _sectionPenalty;
 
-    public EvalRunner(PgVectorStore store, EmbeddingClient embedder)
+    public EvalRunner(
+        PgVectorStore store,
+        EmbeddingClient embedder,
+        IReadOnlyCollection<string>? penalizedSections = null,
+        double sectionPenalty = 0.0)
     {
         _store = store;
         _embedder = embedder;
+        _penalizedSections = penalizedSections ?? [];
+        _sectionPenalty = sectionPenalty;
     }
 
     public async Task RunAsync(string questionsPath)
@@ -60,7 +68,7 @@ public sealed class EvalRunner
         foreach (var item in file.Items)
         {
             var vec = await _embedder.EmbedAsync(item.Question);
-            var hits = await _store.SearchAsync(vec, topK: 5);
+            var hits = await _store.SearchAsync(vec, topK: 5, _penalizedSections, _sectionPenalty);
             var ids = hits.Select(h => h.ChunkIndex).ToList();
 
             // 没标注 → 打印 top-3 供核对，不计分

@@ -10,7 +10,7 @@ namespace RagKb.Ingestion;
 /// 存库要 Index 做主键的一部分，算 embedding 要记 Length 以便控制成本，
 /// 出问题时要能说"第 7 段有问题"而不是"某一段有问题"。
 /// </summary>
-public record Chunk(int Index, string Content)
+public record Chunk(int Index, string Content, string Section)
 {
     public int Length => Content.Length;
 }
@@ -54,6 +54,11 @@ public sealed class TextSplitter
         var buffer = new StringBuilder();
         string? lastPiece = null;
 
+        // 当前所属的二级章节（## 级）。
+        // 只认 ## ，不认 ### —— 子章节不改变归属，
+        // 否则 "### Index Options" 会把 "## HNSW" 这个上级弄丢。
+        string currentSection = "";
+
         string ProtectCode(string original)
         {
             codeBlocks.Add(original);
@@ -91,7 +96,7 @@ public sealed class TextSplitter
                 @"\u0001C(\d+)\u0001",
                 m => codeBlocks[int.Parse(m.Groups[1].Value)]);
 
-            chunks.Add(new Chunk(chunks.Count + 1, content));
+            chunks.Add(new Chunk(chunks.Count + 1, content, currentSection));
             buffer.Clear();
 
             if (withOverlap && lastPiece != null && RealLength(lastPiece) <= _maxOverlapSize)
@@ -148,8 +153,17 @@ public sealed class TextSplitter
             // 章节标题 = 天然边界。
             // 断在这里，一段只讲一个主题，向量不会被两个主题拉向中间。
             bool isHeading = p.TrimStart().StartsWith('#');
-            if (isHeading && buffer.Length > 0)
-                Flush(withOverlap: false);
+
+            if (isHeading)
+            {
+                // 只取 ## 级标题作为归属；### 是子章节，不改归属
+                var firstLine = p.Split('\n')[0].Trim();
+                if (firstLine.StartsWith("## "))
+                    currentSection = firstLine[3..].Trim();
+
+                if (buffer.Length > 0)
+                    Flush(withOverlap: false);
+            }
 
             // 表格整块进 buffer，不按句子拆（会被 \n 切散）
             bool isTable = p.TrimStart().StartsWith('|');

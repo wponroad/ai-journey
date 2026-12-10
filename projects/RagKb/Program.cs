@@ -39,6 +39,17 @@ var chatBase = config["Chat:BaseUrl"] ?? "http://127.0.0.1:11434";
 var chatModel = config["Chat:Model"] ?? "qwen3:8b";
 var question = config["Query:Question"] ?? "How do I create an HNSW index?";
 
+// 降权章节：Reference / FAQ 是术语表写法，语义离谁都近，容易抢占 top-K。
+// 用 GetChildren 读数组，不需要额外的 Binder 包。
+var penalizedSections = config.GetSection("Retrieval:PenalizedSections")
+    .GetChildren()
+    .Select(c => c.Value)
+    .OfType<string>()                          // 过滤 null，得到非空的 string 集合
+    .Where(v => !string.IsNullOrWhiteSpace(v))
+    .ToArray();
+
+double sectionPenalty = double.TryParse(config["Retrieval:SectionPenalty"], out var sp) ? sp : 0.0;
+
 // ── 公共依赖（两种模式都要用）──
 using var embedder = new EmbeddingClient(embedBase, embedModel);
 await using var store = new PgVectorStore(connStr);
@@ -56,7 +67,7 @@ if (isEval)
     }
 
     Console.WriteLine($"环境 : {env} | 表内 {count} 行\n");
-    await new EvalRunner(store, embedder)
+    await new EvalRunner(store, embedder, penalizedSections, sectionPenalty)
         .RunAsync(Path.Combine(AppContext.BaseDirectory, "eval", "questions.json"));
     return;
 }
@@ -70,7 +81,8 @@ if (!File.Exists(docPath))
 
 Console.WriteLine($"环境 : {env}");
 Console.WriteLine($"切分 : {maxSize} 字符 / 重叠 {maxOverlap}");
-Console.WriteLine($"模型 : {embedModel}（嵌入）+ {chatModel}（生成）\n");
+Console.WriteLine($"模型 : {embedModel}（嵌入）+ {chatModel}（生成）");
+Console.WriteLine($"降权 : {(penalizedSections.Length > 0 ? $"{sectionPenalty:F2} × [{string.Join(", ", penalizedSections)}]" : "关闭")}\n");
 
 // ── 1. 切分 ──
 var text = File.ReadAllText(docPath);
@@ -110,7 +122,7 @@ Console.WriteLine($"\n4. 检索   : 「{question}」\n");
 
 var querySw = Stopwatch.StartNew();
 var queryVector = await embedder.EmbedAsync(question);
-var hits = await store.SearchAsync(queryVector, topK: 3);
+var hits = await store.SearchAsync(queryVector, topK: 3, penalizedSections, sectionPenalty);
 querySw.Stop();
 
 foreach (var hit in hits)
