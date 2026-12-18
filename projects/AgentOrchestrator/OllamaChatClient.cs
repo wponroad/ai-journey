@@ -9,6 +9,9 @@ namespace AgentOrchestrator;
 /// </summary>
 public sealed class OllamaChatClient : IDisposable
 {
+    /// <summary>多轮对话的一轮。Agent 循环用它累积消息历史。</summary>
+    public sealed record ChatTurn(string Role, string Content);
+
     private readonly HttpClient _http;
     private readonly string _model;
 
@@ -22,16 +25,28 @@ public sealed class OllamaChatClient : IDisposable
         _model = model;
     }
 
-    public async Task<string> ChatAsync(string systemPrompt, string userPrompt, CancellationToken ct = default)
+    /// <summary>单轮调用：只有一条用户消息。</summary>
+    public Task<string> ChatAsync(string systemPrompt, string userPrompt, CancellationToken ct = default)
+        => ChatAsync(systemPrompt, [new ChatTurn("user", userPrompt)], ct);
+
+    /// <summary>
+    /// 多轮调用。history 按时间顺序排列，Agent 循环往里添加 assistant 输出和 user 侧
+    /// 的工具结果/格式修正提示。
+    /// </summary>
+    public async Task<string> ChatAsync(string systemPrompt, IReadOnlyList<ChatTurn> history, CancellationToken ct = default)
     {
+        var messages = new List<ChatMessage>
+        {
+            new() { Role = "system", Content = systemPrompt },
+        };
+
+        foreach (var turn in history)
+            messages.Add(new ChatMessage { Role = turn.Role, Content = turn.Content });
+
         var payload = new ChatRequest
         {
             Model = _model,
-            Messages =
-            [
-                new ChatMessage { Role = "system", Content = systemPrompt },
-                new ChatMessage { Role = "user", Content = userPrompt },
-            ],
+            Messages = messages,
             Stream = false,
             Think = false,   // 关思考，否则每次要等十几秒
         };
