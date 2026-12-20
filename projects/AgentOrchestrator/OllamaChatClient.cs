@@ -7,11 +7,8 @@ namespace AgentOrchestrator;
 /// 调 Ollama 的 /api/chat。
 /// 用原生接口而不是 /v1/chat/completions，因为 think 参数只有原生接口认。
 /// </summary>
-public sealed class OllamaChatClient : IDisposable
+public sealed class OllamaChatClient : IChatModel, IDisposable
 {
-    /// <summary>多轮对话的一轮。Agent 循环用它累积消息历史。</summary>
-    public sealed record ChatTurn(string Role, string Content);
-
     private readonly HttpClient _http;
     private readonly string _model;
 

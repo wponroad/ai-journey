@@ -11,13 +11,13 @@ namespace AgentOrchestrator;
 /// </summary>
 public sealed class AgentLoop
 {
-    private readonly OllamaChatClient _chat;
+    private readonly IChatModel _chat;
     private readonly IReadOnlyList<ITool> _tools;
     private readonly string _systemPrompt;
     private readonly int _maxSteps;
 
     public AgentLoop(
-        OllamaChatClient chat,
+        IChatModel chat,
         IReadOnlyList<ITool> tools,
         string systemPrompt,
         int maxSteps = 5)
@@ -34,7 +34,7 @@ public sealed class AgentLoop
     /// <summary>运行一次完整循环，返回最终回答（或达到上限时的提示）。</summary>
     public async Task<string> RunAsync(string question, CancellationToken ct = default)
     {
-        var history = new List<OllamaChatClient.ChatTurn>
+        var history = new List<ChatTurn>
         {
             new("user", question),
         };
