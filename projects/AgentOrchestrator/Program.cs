@@ -90,10 +90,17 @@ Console.WriteLine("=== 真实模型 ===");
 using var chat = new OllamaChatClient();
 var loop = new AgentLoop(chat, tools, systemPrompt, maxSteps: 5);
 
+// 任务 4：真实模型的自我纠正 / 失败处理
+var longText = string.Concat(Enumerable.Repeat("这是一段很长的通知内容，用来测试工具的参数长度校验。", 10));
+Console.WriteLine($"超长通知文本: {longText.Length} 字符");
+
 string[] questions =
 [
     "SKU-002 还有货吗？如果没货，帮我通知 u001",
     "ORD-12345 到哪了",
+    "帮我查一下订单状态",
+    $"给 u001 发一条通知，内容原样发送，一个字都不能删：{longText}",
+    "给 u001 发一条 300 字左右的通知，介绍一下 SKU-002 缺货的情况和补货计划",
 ];
 
 foreach (var q in questions)
