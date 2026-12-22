@@ -1,4 +1,5 @@
 ﻿using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace AgentOrchestrator.Tools;
 
@@ -52,6 +53,12 @@ public sealed class QueryOrderTool : ITool
         var orderId = idElement.GetString()?.Trim().ToUpperInvariant();
         if (string.IsNullOrEmpty(orderId))
             return Task.FromResult(ToolResult.Fail("orderId 不能为空"));
+
+        // 格式校验。错误信息要写清「应该长什么样」，模型才有机会自己修正后重试。
+        // 只写「参数错误」的话，模型不知道该改什么，只会放弃或换工具。
+        if (!Regex.IsMatch(orderId, @"^ORD-\d{5}$"))
+            return Task.FromResult(ToolResult.Fail(
+                $"订单号格式不对：{orderId}。应形如 ORD-12345（ORD- 前缀 + 5 位数字），请修正后重试"));
 
         return Task.FromResult(
             Orders.TryGetValue(orderId, out var json)
