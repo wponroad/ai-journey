@@ -145,5 +145,24 @@ async Task RunReplayAsync()
     Check("④ 第 2 次历史含「不存在工具」",
         script4.Calls.Count >= 2 && script4.Calls[1].Any(t => t.Content.Contains("不存在工具 no_such_tool")));
 
+    Console.WriteLine();
+
+    // ⑤ 单步超时：工具卡住，1 秒超时后返回 Fail，循环继续到 answer
+    var slowTools = new List<ITool>(tools) { new SlowTool() };
+    var script5 = new ScriptedChatModel(
+        """{"tool":"slow_tool","args":{"seconds":5}}""",
+        """{"answer":"超时后收到提示"}""");
+
+    var sw5 = Stopwatch.StartNew();
+    var answer5 = await new AgentLoop(
+        script5, slowTools, systemPrompt, maxSteps: 5, stepTimeout: TimeSpan.FromSeconds(1))
+        .RunAsync("跑一个慢工具");
+    sw5.Stop();
+
+    Check("⑤ 返回最终回答", answer5 == "超时后收到提示");
+    Check("⑤ 第 2 次历史含超时提示",
+        script5.Calls.Count >= 2 && script5.Calls[1].Any(t => t.Content.Contains("执行超时")));
+    Check($"⑤ 没有等满 5 秒（实际 {sw5.ElapsedMilliseconds} ms）", sw5.ElapsedMilliseconds < 3000);
+
     Console.WriteLine($"\n回放测试: {passed} 通过, {failed} 失败");
 }

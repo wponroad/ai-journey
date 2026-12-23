@@ -15,15 +15,21 @@ public sealed class AgentLoop
     private readonly IReadOnlyList<ITool> _tools;
     private readonly string _systemPrompt;
     private readonly int _maxSteps;
+    private readonly TimeSpan _stepTimeout;
 
     public AgentLoop(
         IChatModel chat,
         IReadOnlyList<ITool> tools,
         string systemPrompt,
-        int maxSteps = 5)
+        int maxSteps = 5,
+        TimeSpan? stepTimeout = null)
     {
         if (maxSteps < 1)
             throw new ArgumentOutOfRangeException(nameof(maxSteps), "maxSteps 至少为 1");
+
+        _stepTimeout = stepTimeout ?? TimeSpan.FromSeconds(10);
+        if (_stepTimeout <= TimeSpan.Zero)
+            throw new ArgumentOutOfRangeException(nameof(stepTimeout), "stepTimeout 必须大于 0");
 
         _chat = chat;
         _tools = tools;
@@ -89,14 +95,25 @@ public sealed class AgentLoop
             return ToolResult.Fail($"不存在工具 {decision.ToolName}。可用工具：{names}");
         }
 
+        // 单步超时：工具卡住不能拖死整个循环。
+        // 用 linked token：外部 ct 取消时仍然应该抛出去（不是工具超时），
+        // 只有「超时到了但外部没取消」才当成工具失败回传给模型。
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeoutCts.CancelAfter(_stepTimeout);
+
         try
         {
             using var doc = JsonDocument.Parse(decision.ArgsJson!);
-            return await tool.ExecuteAsync(doc.RootElement, ct);
+            return await tool.ExecuteAsync(doc.RootElement, timeoutCts.Token);
         }
         catch (JsonException ex)
         {
             return ToolResult.Fail($"args 不是合法 JSON：{ex.Message}");
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            return ToolResult.Fail(
+                $"工具 {decision.ToolName} 执行超时（{_stepTimeout.TotalSeconds:0.#}s），已放弃本次调用");
         }
     }
 
